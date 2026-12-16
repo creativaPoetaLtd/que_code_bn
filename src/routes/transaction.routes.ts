@@ -160,6 +160,12 @@ router.post(
   transactionController.createPaymentRequest as express.RequestHandler
 );
 
+// Ask several people at once, all or nothing
+router.post(
+  "/request/batch",
+  transactionController.createPaymentRequestBatch as express.RequestHandler
+);
+
 router.get(
   "/requests",
   transactionController.getUserPaymentRequests as express.RequestHandler
@@ -193,6 +199,11 @@ router.patch(
 router.post(
   "/request/:id/remind",
   transactionController.remindPaymentRequest as express.RequestHandler
+);
+
+router.post(
+  "/request/:id/thank",
+  transactionController.thankPaymentRequest as express.RequestHandler
 );
 
 // Get single transaction by ID with role-based access control (must be last)

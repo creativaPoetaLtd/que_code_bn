@@ -8,6 +8,8 @@ import {
 import cloudinary from "../helpers/cloudinary";
 import { deleteCloudinaryFile } from "../helpers/upload";
 import { notifyProfileUpdated } from "../utils/notificationHelpers";
+import { AuthRequest } from "../middleware/auth.unified.middleware";
+import { paymentRequestExpiryCutoff } from "../utils/paymentRequests";
 
 type SocialLinkKey = "instagram" | "facebook" | "twitter" | "linkedin";
 
@@ -968,7 +970,104 @@ const delete_profile_gallery_item = async (
   }
 };
 
+/**
+ * Everything the owner's /profile page shows beyond the profile itself, as plain counts and
+ * sums so the page needs one call. Only ever about the signed-in account.
+ */
+const get_my_profile_summary = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const user = (req as AuthRequest).user;
+    if (!user) {
+      res.status(401).json({ success: false, message: "Unauthorized" });
+      return;
+    }
+    const models = database_models as any;
+    const isOrganization = user.accountType === "organization" && !!user.organizationId;
+    const now = new Date();
+    const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+
+    const wallet = await models.Wallet.findOne({
+      where: isOrganization ? { organizationId: user.organizationId } : { userId: user.id },
+      attributes: ["id", "currency"],
+    });
+
+    const sumCompleted = (field: string, side: "receiverWalletId" | "senderWalletId") =>
+      wallet
+        ? models.Transaction.sum(field, {
+            where: { [side]: wallet.id, status: "completed", createdAt: { [Op.gte]: monthStart } },
+          })
+        : Promise.resolve(0);
+
+    const [moneyIn, moneyOut] = await Promise.all([
+      sumCompleted("amount", "receiverWalletId"),
+      sumCompleted("totalAmount", "senderWalletId"),
+    ]);
+
+    const month = {
+      currency: wallet?.currency || "RWF",
+      moneyIn: Number(moneyIn) || 0,
+      moneyOut: Number(moneyOut) || 0,
+    };
+
+    if (isOrganization) {
+      const organizationId = user.organizationId;
+      const [publishedActions, salesCount, salesTotal] = await Promise.all([
+        models.Action.count({ where: { organizationId, status: "published" } }),
+        models.ActionPurchase.count({
+          where: { organizationId, status: "completed", createdAt: { [Op.gte]: monthStart } },
+        }),
+        models.ActionPurchase.sum("totalAmount", {
+          where: { organizationId, status: "completed", createdAt: { [Op.gte]: monthStart } },
+        }),
+      ]);
+      res.status(200).json({
+        success: true,
+        data: {
+          accountType: "organization",
+          month,
+          actions: { published: publishedActions, salesThisMonth: salesCount, salesTotalThisMonth: Number(salesTotal) || 0 },
+        },
+      });
+      return;
+    }
+
+    const userId = user.id;
+    const [me, contacts, groups, sharedWallets, requestsToPay, billSharesDue, tickets] = await Promise.all([
+      models.User.findByPk(userId, { attributes: ["createdAt", "isVerified", "hasPinSet"] }),
+      models.Contact.count({
+        where: { [Op.or]: [{ userAId: userId }, { userBId: userId }], status: "active" },
+      }),
+      models.GroupMember.count({ where: { userId, status: "active" } }),
+      models.SharedWalletMember.count({ where: { userId, status: "active" } }),
+      // Overdue ones are not payable any more, even before the expiry job marks them.
+      models.PaymentRequest.count({
+        where: { recipientId: userId, status: "pending", createdAt: { [Op.gte]: paymentRequestExpiryCutoff() } },
+      }),
+      models.BillShare.count({ where: { payerId: userId, status: "pending" } }),
+      models.QRObject.count({ where: { buyerId: userId, status: "valid" } }),
+    ]);
+
+    res.status(200).json({
+      success: true,
+      data: {
+        accountType: "user",
+        memberSince: me?.createdAt || null,
+        isVerified: !!me?.isVerified,
+        hasPinSet: !!me?.hasPinSet,
+        month,
+        waiting: { requestsToPay, billSharesDue },
+        circles: { contacts, groups, sharedWallets },
+        tickets,
+      },
+    });
+  } catch (error: any) {
+    console.error("Profile summary error:", error);
+    res.status(500).json({ success: false, message: "Could not load your profile summary" });
+  }
+};
+
 export default {
+  get_my_profile_summary,
   get_profile,
   get_profile_by_id,
   update_profile,

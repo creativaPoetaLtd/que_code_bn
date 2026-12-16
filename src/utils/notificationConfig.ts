@@ -97,6 +97,9 @@ export enum NotificationType {
   PAYMENT_REQUEST_ACCEPTED = "PAYMENT_REQUEST_ACCEPTED",
   PAYMENT_REQUEST_CANCELLED = "PAYMENT_REQUEST_CANCELLED",
   PAYMENT_REQUEST_REMINDER = "PAYMENT_REQUEST_REMINDER",
+  PAYMENT_REQUEST_EXPIRED = "PAYMENT_REQUEST_EXPIRED",
+  PAYMENT_REQUEST_EXPIRING = "PAYMENT_REQUEST_EXPIRING",
+  PAYMENT_REQUEST_THANKS = "PAYMENT_REQUEST_THANKS",
   BATCH_TRANSFER_COMPLETED = "BATCH_TRANSFER_COMPLETED",
   SCHEDULED_BATCH_CREATED = "SCHEDULED_BATCH_CREATED",
 
@@ -622,6 +625,18 @@ const notificationConfig = {
   [NotificationType.PAYMENT_REQUEST_REMINDER]: {
     description: "A reminder about a payment request waiting for you",
     priority: "high",
+  },
+  [NotificationType.PAYMENT_REQUEST_EXPIRED]: {
+    description: "A payment request you sent expired unpaid",
+    priority: "normal",
+  },
+  [NotificationType.PAYMENT_REQUEST_EXPIRING]: {
+    description: "A payment request waiting for you expires within a day",
+    priority: "high",
+  },
+  [NotificationType.PAYMENT_REQUEST_THANKS]: {
+    description: "Someone you sent money to said thank you",
+    priority: "normal",
   },
   [NotificationType.BATCH_TRANSFER_COMPLETED]: {
     description: "A batch transfer to multiple people has finished processing",

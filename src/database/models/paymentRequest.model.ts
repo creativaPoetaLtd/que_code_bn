@@ -16,6 +16,12 @@ class PaymentRequest extends Model<
   public allowEditAmount!: boolean;
   public transactionId!: string | null;
   public lastRemindedAt!: Date | null;
+  /** When the payer was told the request expires within a day (sent once). */
+  public expiryWarningSentAt!: Date | null;
+  /** Shared by requests sent to several people at once; null for a single request. */
+  public groupId!: string | null;
+  /** When the person who asked said thank you (sent once). */
+  public thankedAt!: Date | null;
   public createdAt?: Date;
   public updatedAt?: Date;
 }
@@ -36,6 +42,9 @@ const paymentRequest_model = (sequelize: Sequelize) => {
       allowEditAmount: { type: DataTypes.BOOLEAN, defaultValue: false },
       transactionId: { type: DataTypes.UUID, allowNull: true },
       lastRemindedAt: { type: DataTypes.DATE, allowNull: true },
+      expiryWarningSentAt: { type: DataTypes.DATE, allowNull: true },
+      groupId: { type: DataTypes.UUID, allowNull: true },
+      thankedAt: { type: DataTypes.DATE, allowNull: true },
     },
     { sequelize, tableName: "PaymentRequests" }
   );

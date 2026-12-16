@@ -25,6 +25,12 @@ const handleMulterError = (err: any, req: any, res: any, next: any) => {
 };
 
 profileRouter.get("/", profileController.get_profile);
+// Before "/:id" so "me" is not read as a profile id.
+profileRouter.get(
+  "/me/summary",
+  authenticate as RequestHandler,
+  profileController.get_my_profile_summary as RequestHandler
+);
 profileRouter.get("/all", profileController.get_all_profiles);
 profileRouter.get("/:userId/gallery", profileController.get_profile_gallery);
 profileRouter.post(

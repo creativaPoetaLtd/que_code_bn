@@ -1402,13 +1402,16 @@ export interface PaymentRequestAttributes {
   allowEditAmount: boolean;
   transactionId?: string | null;
   lastRemindedAt?: Date | null;
+  expiryWarningSentAt?: Date | null;
+  groupId?: string | null;
+  thankedAt?: Date | null;
   createdAt?: Date;
   updatedAt?: Date;
 }
 
 export type PaymentRequestCreationAttributes = Optional<
   PaymentRequestAttributes,
-  "id" | "status" | "currency" | "allowEditAmount" | "note" | "transactionId" | "lastRemindedAt" | "createdAt" | "updatedAt"
+  "id" | "status" | "currency" | "allowEditAmount" | "note" | "transactionId" | "lastRemindedAt" | "expiryWarningSentAt" | "groupId" | "thankedAt" | "createdAt" | "updatedAt"
 >;
 
 export interface PublicContributionAttributes {
