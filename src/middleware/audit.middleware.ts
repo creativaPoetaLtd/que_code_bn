@@ -11,9 +11,20 @@ const SENSITIVE_FIELDS = [
   "fcmToken",
   "token",
   "refreshToken",
+  "signupToken",
+  "resetToken",
+  "newPassword",
+  "currentPassword",
+  "confirmPassword",
+  "pin",
+  "currentPin",
+  "newPin",
+  "confirmPin",
   "apiKey",
   "secret",
 ];
+// Keys are compared in lower case, so the list has to be too.
+const SENSITIVE_KEYS = new Set(SENSITIVE_FIELDS.map((field) => field.toLowerCase()));
 
 // Endpoints to skip logging (health checks, etc.)
 const SKIP_ENDPOINTS = ["/health", "/api-docs", "/favicon.ico"];
@@ -60,7 +71,7 @@ const filterSensitiveData = (
     if (!Object.prototype.hasOwnProperty.call(obj, key)) continue;
 
     const value = obj[key];
-    if (SENSITIVE_FIELDS.includes(key.toLowerCase())) {
+    if (SENSITIVE_KEYS.has(key.toLowerCase())) {
       filtered[key] = "[REDACTED]";
       continue;
     }
