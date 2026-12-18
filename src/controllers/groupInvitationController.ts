@@ -18,7 +18,9 @@ export const getPendingInvitations = async (req: AuthenticatedRequest, res: Resp
         const pendingInvitations = await models.GroupMember.findAll({
             where: {
                 userId,
-                status: GroupMemberStatus.PENDING
+                status: GroupMemberStatus.PENDING,
+                // Rows the user created themselves are join requests, not invitations
+                invitedBy: { [Op.ne]: userId }
             },
             include: [
                 {
