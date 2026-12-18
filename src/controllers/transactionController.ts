@@ -1,3 +1,4 @@
+import { PRIVATE_ACCOUNT_FIELDS } from "../utils/publicAccount";
 import { Request, Response, RequestHandler } from 'express';
 import { AuthenticatedRequest } from '../types/requests';
 import { Op, fn, col, literal, where as sqlWhere } from 'sequelize';
@@ -2065,7 +2066,7 @@ const getTransactionById = async (
               model: models.User,
               as: "user",
               attributes: {
-                exclude: ["password", "transactionPin", "otp", "pinResetOtp"],
+                exclude: [...PRIVATE_ACCOUNT_FIELDS],
               },
               include: [
                 {
@@ -2078,6 +2079,7 @@ const getTransactionById = async (
             {
               model: models.Organization,
               as: "organization",
+              attributes: { exclude: ["password"] },
             },
           ],
         },
@@ -2089,7 +2091,7 @@ const getTransactionById = async (
               model: models.User,
               as: "user",
               attributes: {
-                exclude: ["password", "transactionPin", "otp", "pinResetOtp"],
+                exclude: [...PRIVATE_ACCOUNT_FIELDS],
               },
               include: [
                 {
@@ -2102,6 +2104,7 @@ const getTransactionById = async (
             {
               model: models.Organization,
               as: "organization",
+              attributes: { exclude: ["password"] },
             },
           ],
         },

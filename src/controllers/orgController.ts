@@ -20,6 +20,8 @@ import {
 import cloudinary from "../helpers/cloudinary";
 import fs from "fs";
 
+import { toPublicAccount } from "../utils/publicAccount";
+
 // Helper type guard
 function isSequelizeInstance(obj: any): obj is { get: (opts?: any) => any } {
   return obj && typeof obj.get === "function";
@@ -462,9 +464,7 @@ const get_all_organizations = async (
       },
     );
     const plainOrgs = Array.isArray(allOrgs)
-      ? allOrgs.map((o) =>
-          isSequelizeInstance(o) ? o.get({ plain: true }) : o,
-        )
+      ? allOrgs.map(toPublicAccount)
       : [];
     res.status(200).json(plainOrgs);
   } catch (error) {
@@ -505,8 +505,7 @@ const get_organization_by_id = async (
       return;
     }
 
-    const plainOrg = isSequelizeInstance(org) ? org.get({ plain: true }) : org;
-    res.status(200).json(plainOrg);
+    res.status(200).json(toPublicAccount(org));
   } catch (error) {
     console.error("Error fetching organization:", error);
     res
@@ -554,9 +553,7 @@ const update_organization = async (
       { where: { id: req.params.id } },
     );
 
-    const plainOrg = isSequelizeInstance(updatedOrg)
-      ? updatedOrg.get({ plain: true })
-      : updatedOrg;
+    const plainOrg = toPublicAccount(updatedOrg);
     res.status(200).json(plainOrg);
   } catch (error) {
     console.error("Error in update_organization:", error);
@@ -625,9 +622,7 @@ const activate_organization = async (
       req.params.id,
     );
 
-    const plainOrg = isSequelizeInstance(updatedOrg)
-      ? updatedOrg!.get({ plain: true })
-      : updatedOrg;
+    const plainOrg = toPublicAccount(updatedOrg);
 
     res.status(200).json({
       message: "Organization activated successfully",
@@ -669,9 +664,7 @@ const deactivate_organization = async (
       req.params.id,
     );
 
-    const plainOrg = isSequelizeInstance(updatedOrg)
-      ? updatedOrg!.get({ plain: true })
-      : updatedOrg;
+    const plainOrg = toPublicAccount(updatedOrg);
 
     res.status(200).json({
       message: "Organization deactivated successfully",
@@ -713,9 +706,7 @@ const suspend_organization = async (
       req.params.id,
     );
 
-    const plainOrg = isSequelizeInstance(updatedOrg)
-      ? updatedOrg!.get({ plain: true })
-      : updatedOrg;
+    const plainOrg = toPublicAccount(updatedOrg);
 
     res.status(200).json({
       message: "Organization suspended successfully",
@@ -739,9 +730,7 @@ const get_active_organizations = async (
       { where: { status: "active" } },
     );
     const plainOrgs = Array.isArray(activeOrgs)
-      ? activeOrgs.map((o) =>
-          isSequelizeInstance(o) ? o.get({ plain: true }) : o,
-        )
+      ? activeOrgs.map(toPublicAccount)
       : [];
     res.status(200).json(plainOrgs);
   } catch (error) {
@@ -762,9 +751,7 @@ const get_pending_organizations = async (
       { where: { status: "pending" } },
     );
     const plainOrgs = Array.isArray(pendingOrgs)
-      ? pendingOrgs.map((o) =>
-          isSequelizeInstance(o) ? o.get({ plain: true }) : o,
-        )
+      ? pendingOrgs.map(toPublicAccount)
       : [];
     res.status(200).json(plainOrgs);
   } catch (error) {

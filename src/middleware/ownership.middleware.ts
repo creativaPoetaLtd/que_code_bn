@@ -36,6 +36,10 @@ const requireOwner = (resolveOwnerId: OwnerResolver, notFoundMessage: string) =>
   };
 };
 
+/** The caller is the user in `:paramName` (or an admin). */
+export const requireSelfUser = (paramName = "id") =>
+  requireOwner(async (req) => (req.params as Record<string, string>)[paramName] || null, "User not found");
+
 /** The caller is the organization in `:paramName` (or an admin). */
 export const requireSelfOrganization = (paramName = "organizationId") =>
   requireOwner(async (req) => (req.params as Record<string, string>)[paramName] || null, "Organization not found");

@@ -1,3 +1,4 @@
+import { PRIVATE_ACCOUNT_FIELDS, toPublicAccount } from "../utils/publicAccount";
 import { Response } from "express";
 import { AuthRequest } from "../middleware/auth.unified.middleware";
 import { Op } from "sequelize";
@@ -37,7 +38,7 @@ export const getAllUsers = async (req: AuthRequest, res: Response) => {
     const { count, rows: users } = await User.findAndCountAll({
       where: whereClause,
       attributes: {
-        exclude: ["password", "transactionPin", "otp", "pinResetOtp"],
+        exclude: [...PRIVATE_ACCOUNT_FIELDS],
       },
       include: [
         {
@@ -85,7 +86,7 @@ export const getUserById = async (req: AuthRequest, res: Response) => {
 
     const user = await User.findByPk(id, {
       attributes: {
-        exclude: ["password", "transactionPin", "otp", "pinResetOtp"],
+        exclude: [...PRIVATE_ACCOUNT_FIELDS],
       },
       include: [
         {
@@ -125,7 +126,7 @@ export const getUserById = async (req: AuthRequest, res: Response) => {
 
     res.status(200).json({
       success: true,
-      data: user,
+      data: toPublicAccount(user),
     });
   } catch (error: any) {
     res.status(500).json({
@@ -198,7 +199,7 @@ export const createUser = async (req: AuthRequest, res: Response) => {
     res.status(201).json({
       success: true,
       message: "User created successfully",
-      data: user,
+      data: toPublicAccount(user),
     });
   } catch (error: any) {
     res.status(500).json({
@@ -267,7 +268,7 @@ export const updateUser = async (req: AuthRequest, res: Response) => {
     res.status(200).json({
       success: true,
       message: "User updated successfully",
-      data: user,
+      data: toPublicAccount(user),
     });
   } catch (error: any) {
     res.status(500).json({
@@ -308,7 +309,7 @@ export const updateUserStatus = async (req: AuthRequest, res: Response) => {
     res.status(200).json({
       success: true,
       message: "User status updated successfully",
-      data: user,
+      data: toPublicAccount(user),
     });
   } catch (error: any) {
     res.status(500).json({
