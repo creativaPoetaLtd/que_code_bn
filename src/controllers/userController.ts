@@ -17,12 +17,8 @@ import {
   buildAccountPasswordSetupUrl,
   generateAccountSetupToken,
 } from "../auth/reset_password";
-import {
-  notifyAccountVerified,
-  notifyWelcome,
-  notifyPasswordChanged,
-  notifyWalletCreated,
-} from "../utils/notificationHelpers";
+import { notifyAccountVerified } from "../utils/notificationHelpers";
+import { createUserAccount, notifyNewAccount } from "../services/accountProvisioning.service";
 
 import { toPublicAccount } from "../utils/publicAccount";
 
@@ -103,57 +99,8 @@ const create_user = async (req: Request, res: Response): Promise<void> => {
       otp: "[HIDDEN]",
     });
 
-    const newUser = await insert_function<UserModelAttributes>(
-      "User",
-      "create",
-      userData,
-    );
-    // Generate QR Code for user profile
-    const userProfileLink = `${process.env.FRONTEND_URL}/welcome/${newUser.id}`;
-    const qrCodeData = await QRCode.toDataURL(userProfileLink);
-
-    // Create profile
-    const profileData: ProfileCreationAttributes = {
-      type: "individual",
-      userId: newUser.id,
-      qrCode: qrCodeData,
-    };
-    await insert_function<ProfileModelAttributes>(
-      "Profile",
-      "create",
-      profileData,
-    );
-
-    // Create wallet
-    let walletCreated = false;
-    let walletId: string | undefined;
-    try {
-      const walletData: WalletCreationAttributes = {
-        userId: newUser.id,
-        balance: initialWalletBalance(),
-      };
-      const newWallet = await insert_function("Wallet", "create", walletData);
-      walletCreated = true;
-      walletId = (newWallet as any).id;
-    } catch (walletError) {
-      console.error("❌ Error creating wallet for user:", walletError);
-    }
-
-    // Assign the default 'user' role to every new signup
-    try {
-      const userRole = await read_function<any>("Role", "findOne", {
-        where: { name: "user" },
-      });
-      if (userRole) {
-        await insert_function("UserRole", "create", {
-          userId: newUser.id,
-          roleId: (userRole as any).id,
-        });
-      }
-    } catch (roleError) {
-      console.error("❌ Failed to assign user role:", roleError);
-      // Non-fatal — continue registration
-    }
+    // User, profile (with QR code), wallet and default role, saved together
+    const { user: newUser, walletId } = await createUserAccount(userData);
 
     // Generate verification token (2 days)
     const verificationToken = jwt.sign(
@@ -186,27 +133,7 @@ const create_user = async (req: Request, res: Response): Promise<void> => {
       );
     }
 
-    // Send welcome notification
-    try {
-      await notifyWelcome(req.app, newUser.id, `${firstName} ${lastName}`);
-    } catch (notificationError) {
-      console.error(
-        "❌ Failed to send welcome notification:",
-        notificationError,
-      );
-    }
-
-    // Send wallet created notification
-    if (walletCreated && walletId) {
-      try {
-        await notifyWalletCreated(req.app, newUser.id, walletId, "RWF");
-      } catch (notificationError) {
-        console.error(
-          "❌ Failed to send wallet notification:",
-          notificationError,
-        );
-      }
-    }
+    await notifyNewAccount(req.app, newUser, walletId);
 
     const plainUser = isSequelizeInstance(newUser)
       ? newUser.get({ plain: true })

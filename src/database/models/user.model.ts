@@ -22,6 +22,7 @@ class User extends Model<UserModelAttributes, UserCreationAttributes> {
   public pinResetOtp!: string | null; // OTP for PIN reset
   public pinResetOtpExpires!: Date | null; // PIN reset OTP expiration
   public fcmToken!: string | null; // Firebase Cloud Messaging token
+  public googleId!: string | null; // Linked Google account
   public accountTier!: UserTier; // QC account type (see utils/accountTiers.ts)
 
   public readonly createdAt!: Date;
@@ -54,6 +55,7 @@ const User_model = (sequelize: Sequelize) => {
       pinResetOtp: { type: DataTypes.STRING, allowNull: true }, // PIN reset OTP
       pinResetOtpExpires: { type: DataTypes.DATE, allowNull: true }, // PIN reset OTP expiration
       fcmToken: { type: DataTypes.TEXT, allowNull: true }, // FCM token
+      googleId: { type: DataTypes.STRING, allowNull: true, unique: true }, // Linked Google account
       accountTier: {
         type: DataTypes.ENUM(...USER_TIERS),
         allowNull: false,

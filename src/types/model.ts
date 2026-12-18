@@ -53,6 +53,7 @@ export interface UserModelAttributes {
   pinResetOtp: string | null; // OTP for PIN reset
   pinResetOtpExpires: Date | null; // PIN reset OTP expiration
   fcmToken?: string | null; // Firebase Cloud Messaging token
+  googleId?: string | null; // Linked Google account, if any
   accountTier?: UserTier; // QC account type (see utils/accountTiers.ts)
   createdAt?: Date;
   updatedAt?: Date;
@@ -77,8 +78,9 @@ export type UserCreationAttributes = Optional<
   email: string;
   phone: string;
   password: string;
-  otp: string; // Required for creation
-  otpExpires: Date; // Required for creation
+  // Must be given: a code to confirm the email, or null when it is already confirmed
+  otp: string | null;
+  otpExpires: Date | null;
 };
 
 export interface ProfileModelAttributes {

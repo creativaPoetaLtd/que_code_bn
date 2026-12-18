@@ -92,7 +92,6 @@ app.use(cors(corsOptions));
 app.options("*", cors(corsOptions));
 
 app.use(passport.initialize());
-app.use(passport.session());
 app.use(cookieParser());
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));

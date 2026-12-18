@@ -1,67 +1,97 @@
-// auth/passport.ts
-import passport from 'passport';
-import { Strategy as GoogleStrategy } from 'passport-google-oauth20';
-import { GOOGLE_CLIENT_ID, GOOGLE_SECRET_ID } from '../utils/keys';
-import { insert_function, read_function } from '../utils/db_methods';
-import { UserModelAttributes } from '../types/model';
+import crypto from "crypto";
+import { Request } from "express";
+import jwt from "jsonwebtoken";
+import passport from "passport";
+import { Strategy as GoogleStrategy } from "passport-google-oauth20";
+import { GoogleIdentity } from "../services/googleAuth.service";
+import { GOOGLE_CALLBACK_URL, GOOGLE_CLIENT_ID, GOOGLE_SECRET_ID, JWT_SECRET } from "../utils/keys";
 
-passport.use(
-  new GoogleStrategy(
-    {
-      clientID: GOOGLE_CLIENT_ID,
-      clientSecret: GOOGLE_SECRET_ID,
-      callbackURL: '/api/v1/auth/google/callback',
-    },
-    async (accessToken, refreshToken, profile, done) => {
-      try {
-        // Check if user exists in the database
-        console.log("profile============================", profile?.emails?.[0].value);
-        
-        const existingUser = await read_function<UserModelAttributes>(
-          'User',
-          'findOne',
-          { where: { email: profile?.emails?.[0].value } }
-        );
+/** Without these three the server still runs; only Google sign-in is unavailable. */
+export const googleSignInEnabled = Boolean(GOOGLE_CLIENT_ID && GOOGLE_SECRET_ID && GOOGLE_CALLBACK_URL);
 
-        if (existingUser) {
-          return done(null, existingUser);
-        }
+const STATE_COOKIE = "qc_google_state";
+const STATE_TTL_SECONDS = 10 * 60;
+const stateCookieOptions = {
+  httpOnly: true,
+  sameSite: "lax" as const,
+  secure: Boolean(GOOGLE_CALLBACK_URL?.startsWith("https://")),
+  path: "/api/v1/auth/google",
+};
 
-        // If user doesn't exist, create a new one
-        const newUser = await insert_function<UserModelAttributes>(
-          'User',
-          'create',
-          {
-            googleId: profile.id,
-            email: profile.emails?.[0].value || '',
-            firstName: profile.name?.givenName || '',
-            lastName: profile.name?.familyName || '',
-            gender: 'Not specified',
-            phone: 'Not specified',
-            address: 'Not specified',
-            password: 'P@ssword',
-          }
-        );
+export interface GoogleRequestContext {
+  state: string;
+  /** "popup" answers the window that opened it; "redirect" sends the browser back to the app. */
+  mode: "popup" | "redirect";
+  /** Random value made by the browser that started this, returned so it can recognise the answer. */
+  nonce: string;
+}
 
-        done(null, newUser);
-      } catch (error) {
-        done(error);
-      }
-    }
-  )
-);
-
-passport.serializeUser((user: any, done) => {
-  done(null, user.id);
-});
-
-passport.deserializeUser(async (id: string, done) => {
+/** What the browser asked for when it started this sign-in (kept in a short-lived cookie). */
+export const readGoogleContext = (req: Request): GoogleRequestContext | null => {
   try {
-    const user = await read_function<UserModelAttributes>('User', 'findByPk', id);
-    done(null, user);
-  } catch (error) {
-    done(error);
+    return jwt.verify(req.cookies?.[STATE_COOKIE], JWT_SECRET, {
+      algorithms: ["HS256"],
+    }) as unknown as GoogleRequestContext;
+  } catch {
+    return null;
   }
-});
+};
+
+export const clearGoogleContext = (req: Request): void => {
+  req.res?.clearCookie(STATE_COOKIE, stateCookieOptions);
+};
+
+/**
+ * OAuth `state` check that lives in the browser's cookie instead of a server session: the
+ * callback only counts if it comes from the browser that started the sign-in.
+ */
+const cookieStateStore = {
+  store(req: Request, _meta: unknown, done: (err: Error | null, state?: string) => void) {
+    const state = crypto.randomBytes(24).toString("base64url");
+    const context: GoogleRequestContext = {
+      state,
+      mode: req.query.mode === "redirect" ? "redirect" : "popup",
+      nonce: typeof req.query.nonce === "string" ? req.query.nonce.slice(0, 100) : "",
+    };
+    req.res?.cookie(STATE_COOKIE, jwt.sign(context, JWT_SECRET, { expiresIn: STATE_TTL_SECONDS }), {
+      ...stateCookieOptions,
+      maxAge: STATE_TTL_SECONDS * 1000,
+    });
+    done(null, state);
+  },
+  verify(req: Request, state: string, done: (err: Error | null, ok: boolean, info?: unknown) => void) {
+    const expected = readGoogleContext(req)?.state;
+    if (expected && expected === state) done(null, true);
+    else done(null, false, { message: "Invalid state" });
+  },
+};
+
+if (googleSignInEnabled) {
+  passport.use(
+    new GoogleStrategy(
+      {
+        clientID: GOOGLE_CLIENT_ID,
+        clientSecret: GOOGLE_SECRET_ID,
+        callbackURL: GOOGLE_CALLBACK_URL as string,
+        store: cookieStateStore as any,
+      },
+      (_accessToken, _refreshToken, profile, done) => {
+        const email = profile.emails?.[0];
+        const identity: GoogleIdentity = {
+          googleId: profile.id,
+          email: email?.value || "",
+          emailVerified: String(email?.verified) === "true",
+          firstName: profile.name?.givenName || profile.displayName || "",
+          lastName: profile.name?.familyName || "",
+        };
+        done(null, identity as any);
+      },
+    ),
+  );
+} else {
+  console.warn(
+    "⚠️ Google sign-in is off: set GOOGLE_CLIENT_ID, GOOGLE_SECRET_ID and GOOGLE_CALLBACK_URL to enable it",
+  );
+}
 
 export default passport;

@@ -1,6 +1,6 @@
 /**
  * Columns of a User or Organization that must never leave the API: credentials, one-time
- * codes, PIN lockout state and device tokens.
+ * codes, PIN lockout state, device tokens and the linked Google account.
  */
 export const PRIVATE_ACCOUNT_FIELDS = [
   "password",
@@ -12,6 +12,7 @@ export const PRIVATE_ACCOUNT_FIELDS = [
   "otp",
   "otpExpires",
   "fcmToken",
+  "googleId",
 ] as const;
 
 /** Plain copy of an account (Sequelize instance or object) that is safe to send to a client. */
