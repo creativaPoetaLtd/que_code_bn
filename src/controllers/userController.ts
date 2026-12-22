@@ -21,6 +21,7 @@ import { notifyAccountVerified } from "../utils/notificationHelpers";
 import { createUserAccount, notifyNewAccount } from "../services/accountProvisioning.service";
 
 import { toPublicAccount } from "../utils/publicAccount";
+import { validatePhone } from "../utils/validation";
 
 const JWT_SECRET = process.env.JWT_SECRET || "your_jwt_secret";
 
@@ -45,6 +46,11 @@ const create_user = async (req: Request, res: Response): Promise<void> => {
         message: "Missing required fields",
         required: ["firstName", "lastName", "phone", "email", "password"],
       });
+      return;
+    }
+
+    if (!validatePhone(String(phone))) {
+      res.status(400).json({ message: "Enter a valid phone number." });
       return;
     }
 
