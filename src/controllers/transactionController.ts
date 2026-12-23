@@ -1,6 +1,7 @@
 import { PRIVATE_ACCOUNT_FIELDS } from "../utils/publicAccount";
 import { Request, Response, RequestHandler } from 'express';
 import { AuthenticatedRequest } from '../types/requests';
+import crypto from 'crypto';
 import { Op, fn, col, literal, where as sqlWhere } from 'sequelize';
 import * as bcrypt from 'bcrypt';
 import database_models from '../database/config/db.config';
@@ -15,6 +16,7 @@ import {
   notifyPaymentRequestAccepted,
   notifyPaymentRequestCancelled,
   notifyPaymentRequestReminder,
+  notifyPaymentRequestThanks,
 } from '../utils/notificationHelpers';
 import { AuthRequest } from '../middleware/auth.unified.middleware';
 import { getAvailableBalance } from '../utils/walletBalance';
@@ -23,7 +25,10 @@ import { creditPlatformFee, quoteOutgoing, sendTierError } from '../services/acc
 import { FeatureKey } from '../utils/accountTiers';
 import {
   PAYMENT_REQUEST_REMIND_COOLDOWN_MS,
+  expireStalePaymentRequests,
   isPaymentRequestExpired,
+  postToRequestChat,
+  formatRwf,
   updateRequestChatCard,
 } from '../utils/paymentRequests';
 
@@ -3454,6 +3459,150 @@ const createPaymentRequest = async (
   }
 };
 
+const MAX_REQUEST_RECIPIENTS = 20;
+
+/**
+ * Asks several people for money at once, all or nothing: every request is created in one
+ * transaction, so a failure never leaves half the group asked and a retry can't double-ask.
+ * Each recipient carries their own amount (the client splits a total into whole francs).
+ * Requests made together share a groupId so the Requests page can show them as one row.
+ */
+const createPaymentRequestBatch = async (
+  req: AuthenticatedRequest,
+  res: Response,
+): Promise<void> => {
+  try {
+    const senderId = req.user.id;
+    const { recipients, note, allowEditAmount = false, currency = "RWF" } = req.body || {};
+
+    if (!Array.isArray(recipients) || recipients.length === 0) {
+      res.status(400).json({ success: false, message: "Choose at least one person to ask" });
+      return;
+    }
+    if (recipients.length > MAX_REQUEST_RECIPIENTS) {
+      res.status(400).json({ success: false, message: `You can ask up to ${MAX_REQUEST_RECIPIENTS} people at once` });
+      return;
+    }
+
+    const items = recipients.map((r: any) => ({ recipientId: String(r?.recipientId || ""), amount: Number(r?.amount) }));
+    const ids = items.map((i: { recipientId: string }) => i.recipientId);
+    if (ids.some((id: string) => !id) || new Set(ids).size !== ids.length) {
+      res.status(400).json({ success: false, message: "Each person can only be asked once per request" });
+      return;
+    }
+    if (ids.includes(senderId)) {
+      res.status(400).json({ success: false, message: "You cannot request money from yourself" });
+      return;
+    }
+
+    const people = await User.findAll({ where: { id: { [Op.in]: ids } }, attributes: ["id", "firstName", "lastName"] });
+    const nameOf = new Map(people.map((p: any) => [p.id, `${p.firstName} ${p.lastName}`.trim()]));
+    if (people.length !== ids.length) {
+      res.status(404).json({ success: false, message: "One of the people you chose can no longer be found" });
+      return;
+    }
+
+    for (const item of items) {
+      const valid = Number.isFinite(item.amount) && item.amount > 0 && Math.round(item.amount * 100) === item.amount * 100;
+      if (!valid) {
+        res.status(400).json({ success: false, message: `Enter a valid amount for ${nameOf.get(item.recipientId)}` });
+        return;
+      }
+    }
+
+    // Same guard as single requests: an identical pending request in the last minute.
+    const recent = await PaymentRequest.findAll({
+      where: {
+        senderId,
+        recipientId: { [Op.in]: ids },
+        status: "pending",
+        createdAt: { [Op.gte]: new Date(Date.now() - 60000) },
+      },
+      attributes: ["recipientId", "amount"],
+    });
+    const duplicate = items.find((item: { recipientId: string; amount: number }) =>
+      recent.some((r: any) => r.recipientId === item.recipientId && Number(r.amount) === item.amount),
+    );
+    if (duplicate) {
+      res.status(400).json({
+        success: false,
+        message: `You just asked ${nameOf.get(duplicate.recipientId)} for this. Please wait a minute before asking again.`,
+      });
+      return;
+    }
+
+    const groupId = items.length > 1 ? crypto.randomUUID() : null;
+    const created = await TransactionModel.sequelize!.transaction(async (t) =>
+      PaymentRequest.bulkCreate(
+        items.map((item: { recipientId: string; amount: number }) => ({
+          senderId,
+          recipientId: item.recipientId,
+          amount: item.amount,
+          currency,
+          note: note || null,
+          allowEditAmount: !!allowEditAmount,
+          status: "pending" as const,
+          groupId,
+        })),
+        { transaction: t, returning: true },
+      ),
+    );
+
+    // Notifications only after every request exists; one failing never undoes the others.
+    const sender = await User.findByPk(senderId, { attributes: ["firstName", "lastName"] });
+    const senderName = sender ? `${sender.firstName} ${sender.lastName}` : "Someone";
+    await Promise.allSettled(
+      created.map((request: any) =>
+        notifyPaymentRequestReceived(req.app, request.recipientId, request.id, Number(request.amount), request.currency, senderName, note),
+      ),
+    );
+
+    // Put each ask in the chat with that person, the same card an ask made inside a chat gets.
+    await Promise.allSettled(
+      created.map((request: any) =>
+        postToRequestChat(req.app, senderId, request.recipientId, {
+          kind: "card",
+          payload: {
+            type: "money_request",
+            requestId: request.id,
+            amount: Number(request.amount),
+            currency: request.currency,
+            note: note || "",
+            status: "pending",
+            allowEditAmount: !!allowEditAmount,
+            senderId,
+            recipientId: request.recipientId,
+            senderName,
+            recipientName: nameOf.get(request.recipientId),
+            timestamp: new Date(request.createdAt || Date.now()).toISOString(),
+          },
+        }),
+      ),
+    );
+
+    res.status(201).json({
+      success: true,
+      message: items.length === 1 ? "Payment request sent" : `Payment requests sent to ${items.length} people`,
+      data: { groupId, requests: created },
+    });
+  } catch (error) {
+    console.error("Create payment request batch error:", error);
+    res.status(500).json({ success: false, message: "Internal server error" });
+  }
+};
+
+/**
+ * Expires overdue requests before a read, so lists and links never show a request as
+ * payable once its 30 days are up, even between runs of the hourly job. Never fails the read.
+ */
+const expireOverdueBeforeRead = async (req: Request) => {
+  try {
+    await expireStalePaymentRequests(req.app);
+  } catch (error) {
+    console.error("Expiring overdue payment requests failed:", error);
+  }
+};
+
 // Get payment requests for the authenticated user
 const getUserPaymentRequests = async (
   req: AuthenticatedRequest,
@@ -3462,6 +3611,7 @@ const getUserPaymentRequests = async (
   try {
     const userId = req.user.id;
     const { type = "received", tab } = req.query; // legacy: type=sent|received; new: tab
+    await expireOverdueBeforeRead(req);
     const people = ["sender", "recipient"].map((as) => ({
       model: User,
       as,
@@ -3538,6 +3688,7 @@ const getPaymentRequestById = async (
   try {
     const { id } = req.params;
     const userId = req.user.id;
+    await expireOverdueBeforeRead(req);
 
     const request = await PaymentRequest.findByPk(id as string, {
       include: [
@@ -3897,6 +4048,9 @@ const declinePaymentRequest = async (
       ? `${recipient.firstName} ${recipient.lastName}`
       : "Recipient";
 
+    // An optional short reply ("I'll send it on payday") softens the no.
+    const reply = typeof req.body?.message === "string" ? req.body.message.trim().slice(0, 280) : "";
+
     await notifyPaymentRequestDeclined(
       req.app,
       request.senderId,
@@ -3904,7 +4058,12 @@ const declinePaymentRequest = async (
       Number(request.amount),
       request.currency,
       recipientName,
+      reply || undefined,
     );
+
+    if (reply) {
+      await postToRequestChat(req.app, userId, request.senderId, { kind: "text", text: reply });
+    }
 
     // Emit real-time socket event so both parties' cards update instantly
     const io = req.app.get("io");
@@ -3930,6 +4089,53 @@ const declinePaymentRequest = async (
       success: false,
       message: "Internal server error",
     });
+  }
+};
+
+// Say thank you after a supporter sent the money (once per request)
+const thankPaymentRequest = async (
+  req: AuthenticatedRequest,
+  res: Response,
+): Promise<void> => {
+  try {
+    const { id } = req.params;
+    const userId = req.user.id;
+    const custom = typeof req.body?.message === "string" ? req.body.message.trim().slice(0, 280) : "";
+
+    const request = await PaymentRequest.findByPk(id as string);
+    if (!request) {
+      res.status(404).json({ success: false, message: "Payment request not found" });
+      return;
+    }
+    if (request.senderId !== userId) {
+      res.status(403).json({ success: false, message: "Only the person who asked can say thanks" });
+      return;
+    }
+
+    // Claim in one statement so a double tap sends one thank-you.
+    const [claimed] = await PaymentRequest.update(
+      { thankedAt: new Date() },
+      { where: { id: request.id, status: "paid", thankedAt: null } },
+    );
+    if (claimed === 0) {
+      res.status(400).json({
+        success: false,
+        message: request.status !== "paid" ? "You can say thanks once the money has arrived" : "You already said thanks",
+      });
+      return;
+    }
+
+    const text = custom || `Thank you so much for the ${formatRwf(Number(request.amount), request.currency)}!`;
+    await postToRequestChat(req.app, userId, request.recipientId, { kind: "text", text });
+
+    const requester = await User.findByPk(userId, { attributes: ["firstName", "lastName"] });
+    const requesterName = requester ? `${requester.firstName} ${requester.lastName}` : "Someone";
+    await notifyPaymentRequestThanks(req.app, request.recipientId, request.id, requesterName, text);
+
+    res.status(200).json({ success: true, message: "Thank-you sent", data: { requestId: request.id, thankedAt: new Date() } });
+  } catch (error) {
+    console.error("Thank payment request error:", error);
+    res.status(500).json({ success: false, message: "Internal server error" });
   }
 };
 
@@ -4043,6 +4249,13 @@ const remindPaymentRequest = async (
       return;
     }
 
+    // The asker writes their own reminder; an empty one falls back to a short default.
+    const custom = typeof req.body?.message === "string" ? req.body.message.trim().slice(0, 280) : "";
+    const reason = request.note ? ` for “${request.note}”` : "";
+    const text =
+      custom ||
+      `Just a gentle reminder about my ask${reason}: ${formatRwf(Number(request.amount), request.currency)}. No pressure, whenever you can.`;
+
     const requester = await User.findByPk(userId);
     const requesterName = requester ? `${requester.firstName} ${requester.lastName}` : "Someone";
     await notifyPaymentRequestReminder(
@@ -4053,7 +4266,32 @@ const remindPaymentRequest = async (
       request.currency,
       requesterName,
       request.note,
+      custom || undefined,
     );
+
+    // The reminder lands in their chat as the ask's card with the message on it, so the
+    // supporter can send money (or change the amount) right from it, not just read it.
+    const payer = await User.findByPk(request.recipientId, { attributes: ["firstName", "lastName"] });
+    await postToRequestChat(req.app, userId, request.recipientId, {
+      kind: "card",
+      payload: {
+        type: "money_request",
+        requestId: request.id,
+        amount: Number(request.amount),
+        currency: request.currency,
+        note: request.note || "",
+        status: "pending",
+        allowEditAmount: !!request.allowEditAmount,
+        senderId: userId,
+        recipientId: request.recipientId,
+        senderName: requesterName,
+        recipientName: payer ? `${payer.firstName} ${payer.lastName}` : undefined,
+        // The ask's own creation time, so the card's countdown and expiry stay right.
+        timestamp: new Date(request.createdAt || Date.now()).toISOString(),
+        reminder: true,
+        reminderMessage: text,
+      },
+    });
 
     res.status(200).json({
       success: true,
@@ -4136,6 +4374,7 @@ export default {
   getTransactionHistory,
   getTransactionDetails,
   createPaymentRequest,
+  createPaymentRequestBatch,
   getUserPaymentRequests,
   getPaymentRequestById,
   getPaymentRequestQR,
@@ -4143,6 +4382,7 @@ export default {
   declinePaymentRequest,
   cancelPaymentRequest,
   remindPaymentRequest,
+  thankPaymentRequest,
   getAllWallets,
   getAllRestrictions,
   createRestriction,

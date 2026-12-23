@@ -282,6 +282,13 @@ export const notifyPaymentFailed = async (
   });
 };
 
+// Money requests are asks for support (a child asking a parent, someone asking a sponsor),
+// so their notifications read as a kind ask, never as a bill.
+const askAmount = (amount: number, currency: string) =>
+  `${currency} ${Number(amount).toLocaleString("en-US", { maximumFractionDigits: 2 })}`;
+const forNote = (note?: string | null) => (note ? ` for “${note}”` : "");
+
+/** To the supporter: someone asked them for money. */
 export const notifyPaymentRequestReceived = async (
   app: Application,
   recipientId: string,
@@ -300,13 +307,13 @@ export const notifyPaymentRequestReceived = async (
       amount,
       currency,
       userName: senderName,
-      title: "Payment Request",
-      message: `${senderName} requested ${amount} ${currency}${note ? `: ${note}` : ""}`,
-      url: `/home/requests`, // Corrected path for money requests
+      title: `${senderName} asked for your help`,
+      message: `${senderName} asked you for ${askAmount(amount, currency)}${forNote(note)}`,
+      url: `/home/requests`,
       actions: [
         {
           type: "pay",
-          label: "Pay Now",
+          label: "Send money",
           url: `/home/transfer/amount?requestId=${requestId}`,
         },
       ],
@@ -314,6 +321,7 @@ export const notifyPaymentRequestReceived = async (
   });
 };
 
+/** To the person who asked: the supporter said not now, maybe with a short reply. */
 export const notifyPaymentRequestDeclined = async (
   app: Application,
   recipientId: string,
@@ -321,6 +329,7 @@ export const notifyPaymentRequestDeclined = async (
   amount: number,
   currency: string,
   declinedByName: string,
+  reply?: string,
 ) => {
   return createAndSendNotification(app, {
     type: NotificationType.PAYMENT_REQUEST_DECLINED,
@@ -330,13 +339,16 @@ export const notifyPaymentRequestDeclined = async (
       amount,
       currency,
       userName: declinedByName,
-      title: "Payment Request Declined",
-      message: `${declinedByName} declined your payment request of ${amount} ${currency}`,
+      title: "Not now",
+      message: reply
+        ? `${declinedByName} can't send ${askAmount(amount, currency)} right now: “${reply}”`
+        : `${declinedByName} can't send ${askAmount(amount, currency)} right now`,
       url: `/home/requests`,
     },
   });
 };
 
+/** To the person who asked: the money arrived. */
 export const notifyPaymentRequestAccepted = async (
   app: Application,
   recipientId: string,
@@ -353,14 +365,14 @@ export const notifyPaymentRequestAccepted = async (
       amount,
       currency,
       userName: acceptedByName,
-      title: "Payment Request Accepted",
-      message: `${acceptedByName} paid your request of ${amount} ${currency}`,
+      title: "Money received",
+      message: `${acceptedByName} sent you ${askAmount(amount, currency)}. Say thanks from your Requests page.`,
       url: `/home/requests`,
     },
   });
 };
 
-/** Tells the payer that the person who asked for money withdrew the request. */
+/** To the supporter: the person who asked withdrew it. */
 export const notifyPaymentRequestCancelled = async (
   app: Application,
   recipientId: string,
@@ -377,14 +389,64 @@ export const notifyPaymentRequestCancelled = async (
       amount,
       currency,
       userName: cancelledByName,
-      title: "Payment Request Cancelled",
-      message: `${cancelledByName} cancelled their request of ${amount} ${currency}`,
+      title: "Ask withdrawn",
+      message: `${cancelledByName} no longer needs the ${askAmount(amount, currency)} they asked for`,
       url: `/home/requests`,
     },
   });
 };
 
-/** Nudges the payer about a request that is still waiting. */
+/** To the person who asked: nobody answered within 30 days, so the ask closed. */
+export const notifyPaymentRequestExpired = async (
+  app: Application,
+  recipientId: string,
+  requestId: string,
+  amount: number,
+  currency: string,
+  payerName: string,
+) => {
+  return createAndSendNotification(app, {
+    type: NotificationType.PAYMENT_REQUEST_EXPIRED,
+    recipientId,
+    data: {
+      requestId,
+      amount,
+      currency,
+      userName: payerName,
+      title: "Ask closed",
+      message: `Your ask to ${payerName} for ${askAmount(amount, currency)} closed after 30 days. You can ask again anytime.`,
+      url: `/home/requests`,
+    },
+  });
+};
+
+/** To the supporter: last chance, the ask closes soon. */
+export const notifyPaymentRequestExpiring = async (
+  app: Application,
+  recipientId: string,
+  requestId: string,
+  amount: number,
+  currency: string,
+  requesterName: string,
+  whenLabel: string,
+) => {
+  return createAndSendNotification(app, {
+    type: NotificationType.PAYMENT_REQUEST_EXPIRING,
+    recipientId,
+    data: {
+      requestId,
+      amount,
+      currency,
+      userName: requesterName,
+      title: "Ask closing soon",
+      message: `${requesterName}'s ask for ${askAmount(amount, currency)} closes ${whenLabel}`,
+      url: `/home/requests`,
+      actions: [{ type: "pay", label: "Send money", url: `/home/transfer/amount?requestId=${requestId}` }],
+    },
+  });
+};
+
+/** To the supporter: a gentle nudge from the person who asked. */
 export const notifyPaymentRequestReminder = async (
   app: Application,
   recipientId: string,
@@ -393,6 +455,8 @@ export const notifyPaymentRequestReminder = async (
   currency: string,
   requesterName: string,
   note?: string | null,
+  /** The asker's own words, shown instead of the generic line when given. */
+  customMessage?: string,
 ) => {
   return createAndSendNotification(app, {
     type: NotificationType.PAYMENT_REQUEST_REMINDER,
@@ -402,10 +466,33 @@ export const notifyPaymentRequestReminder = async (
       amount,
       currency,
       userName: requesterName,
-      title: "Payment Request Reminder",
-      message: `${requesterName} is reminding you about their request of ${amount} ${currency}${note ? `: ${note}` : ""}`,
+      title: `A gentle reminder from ${requesterName}`,
+      message: customMessage
+        ? `“${customMessage}” (their ask for ${askAmount(amount, currency)}${forNote(note)})`
+        : `${requesterName} is gently reminding you about their ask for ${askAmount(amount, currency)}${forNote(note)}`,
       url: `/home/requests`,
-      actions: [{ type: "pay", label: "Pay Now", url: `/home/transfer/amount?requestId=${requestId}` }],
+      actions: [{ type: "pay", label: "Send money", url: `/home/transfer/amount?requestId=${requestId}` }],
+    },
+  });
+};
+
+/** To the supporter: the person they helped said thank you. */
+export const notifyPaymentRequestThanks = async (
+  app: Application,
+  recipientId: string,
+  requestId: string,
+  thankedByName: string,
+  message: string,
+) => {
+  return createAndSendNotification(app, {
+    type: NotificationType.PAYMENT_REQUEST_THANKS,
+    recipientId,
+    data: {
+      requestId,
+      userName: thankedByName,
+      title: `${thankedByName} said thanks`,
+      message: `“${message}”`,
+      url: `/chat`,
     },
   });
 };

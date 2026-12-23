@@ -426,6 +426,13 @@ const respondToGroupInvitation = async (req: AuthenticatedRequest, res: Response
             return;
         }
 
+        // A self-invited pending row is a join request: only the group's admins can approve it.
+        // The requester may still withdraw it (reject).
+        if (action === 'accept' && membership.invitedBy === userId) {
+            res.status(403).json({ message: "Your request to join is waiting for a group admin" });
+            return;
+        }
+
         // Check if group is full (only for accept action)
         if (action === 'accept') {
             const group = membership.group;
@@ -725,8 +732,23 @@ const getUserGroups = async (req: AuthenticatedRequest, res: Response, next: Nex
             order: [['createdAt', 'DESC']]
         });
 
+        // Balances come from the wallet each group points at (Group.walletId), which also
+        // covers shared-wallet groups.
+        const walletIds = memberships
+            .map((m) => (m as any).group?.walletId)
+            .filter((id): id is string => !!id);
+        const wallets = walletIds.length
+            ? await models.Wallet.findAll({ where: { id: { [Op.in]: walletIds } }, attributes: ['id', 'balance'] })
+            : [];
+        const balanceByWalletId = new Map(wallets.map((w) => [w.id, parseFloat(w.balance.toString())]));
+
         const groups = memberships.map(membership => {
             const group = (membership as any).group;
+            const canSeeBalance = membership.status === GroupMemberStatus.ACTIVE && (
+                [GroupMemberRole.OWNER, GroupMemberRole.ADMIN].includes(membership.role as GroupMemberRole) ||
+                group.hasFundraising ||
+                !!group.sharedWalletId
+            );
             let ownerName: string | undefined = undefined;
             if (group && group.owner) {
                 ownerName = `${group.owner.firstName} ${group.owner.lastName}`;
@@ -748,6 +770,7 @@ const getUserGroups = async (req: AuthenticatedRequest, res: Response, next: Nex
                 name: group.name,
                 description: group.description,
                 picture: group.picture,
+                profilePictureUrl: group.profilePictureUrl,
                 ownerId: group.ownerId,
                 ownerName,
                 qrCode: group.qrCode,
@@ -760,6 +783,8 @@ const getUserGroups = async (req: AuthenticatedRequest, res: Response, next: Nex
                 fundraisingCurrentAmount: walletBalance !== undefined ? walletBalance : (group.fundraisingCurrentAmount ? parseFloat(group.fundraisingCurrentAmount.toString()) : undefined),
                 fundraisingProgress: fundraisingProgress,
                 walletId: group.walletId,
+                sharedWalletId: group.sharedWalletId || null,
+                walletBalance: canSeeBalance ? balanceByWalletId.get(group.walletId) ?? 0 : undefined,
                 createdAt: group.createdAt,
                 updatedAt: group.updatedAt,
                 userRole: membership.role,

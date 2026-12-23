@@ -77,7 +77,7 @@ const startServer = async () => {
     initTopUpJobs(app);
 
     // 7e. Expire payment requests nobody paid within PAYMENT_REQUEST_TTL_DAYS
-    initPaymentRequestJobs();
+    initPaymentRequestJobs(app);
 
     const SERVER_PORT = process.env.PORT || 5500;
     server.listen(SERVER_PORT, () => {

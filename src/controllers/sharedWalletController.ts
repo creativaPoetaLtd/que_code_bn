@@ -204,6 +204,7 @@ export const getSharedWalletById = async (req: AuthenticatedRequest, res: Respon
     const memberCount = sharedWallet.groupId
       ? group?.memberCount ?? 0
       : await models.SharedWalletMember.count({ where: { sharedWalletId: sharedWallet.id, status: "active" } });
+    const chatId = await getChatIdForSharedWallet(models, sharedWallet);
 
     res.status(200).json({
       success: true,
@@ -213,6 +214,7 @@ export const getSharedWalletById = async (req: AuthenticatedRequest, res: Respon
         withdrawalPolicy: sharedWallet.withdrawalPolicy,
         groupId: sharedWallet.groupId || null,
         groupName: group?.name || null,
+        chatId,
         memberCount,
         balance: parseFloat(wallet.balance.toString()),
         currency: wallet.currency || "RWF",
@@ -778,7 +780,16 @@ export const getActivity = async (req: AuthenticatedRequest, res: Response): Pro
         where: { sharedWalletId: sharedWallet.id },
         order: [["createdAt", "DESC"]],
         limit,
-        include: [{ model: models.User, as: "requestedBy", attributes: userAttrs, required: false }],
+        include: [
+          { model: models.User, as: "requestedBy", attributes: userAttrs, required: false },
+          {
+            model: models.SharedWalletWithdrawalVote,
+            as: "votes",
+            attributes: ["userId", "decision", "createdAt"],
+            required: false,
+            include: [{ model: models.User, as: "user", attributes: userAttrs, required: false }],
+          },
+        ],
       }),
     ]);
 
@@ -817,6 +828,12 @@ export const getActivity = async (req: AuthenticatedRequest, res: Response): Pro
         approveCount: w.approveCount,
         declineCount: w.declineCount,
         note: w.note,
+        votes: (w.votes || []).map((v: any) => ({
+          userId: v.userId,
+          userName: nameOf(v.user),
+          decision: v.decision,
+          createdAt: v.createdAt,
+        })),
         createdAt: w.createdAt,
       }));
 
@@ -1207,12 +1224,22 @@ export const getPendingSharedWalletInvitations = async (req: AuthenticatedReques
       include: [{ model: models.SharedWallet, as: "sharedWallet" }],
     });
 
+    // Who started the wallet, so the invite can read "Alice invited you to Rent".
+    const creatorIds = [...new Set(pending.map((p: any) => p.sharedWallet?.createdByUserId).filter(Boolean))];
+    const creators = creatorIds.length
+      ? await models.User.findAll({ where: { id: { [Op.in]: creatorIds } }, attributes: ["id", "firstName", "lastName"] })
+      : [];
+    const creatorName = new Map(creators.map((u: any) => [u.id, `${u.firstName} ${u.lastName}`]));
+
     res.status(200).json({
       success: true,
       data: pending.map((p: any) => ({
         id: p.id,
         sharedWalletId: p.sharedWalletId,
         sharedWalletName: p.sharedWallet?.name,
+        withdrawalPolicy: p.sharedWallet?.withdrawalPolicy ?? null,
+        invitedByName: creatorName.get(p.sharedWallet?.createdByUserId) ?? null,
+        invitedAt: p.createdAt,
       })),
     });
   } catch (error) {
@@ -1350,11 +1377,34 @@ export const getPendingPolicyChange = async (req: AuthenticatedRequest, res: Res
 
     const policyChange = await models.SharedWalletPolicyChange.findOne({
       where: { sharedWalletId: sharedWallet.id, status: "pending" },
-      include: [{ model: models.User, as: "proposedBy", attributes: ["id", "firstName", "lastName"] }],
+      include: [
+        { model: models.User, as: "proposedBy", attributes: ["id", "firstName", "lastName"] },
+        {
+          model: models.SharedWalletPolicyChangeVote,
+          as: "votes",
+          attributes: ["userId", "decision", "createdAt"],
+          required: false,
+          include: [{ model: models.User, as: "user", attributes: ["id", "firstName", "lastName"], required: false }],
+        },
+      ],
       order: [["createdAt", "DESC"]],
     });
 
-    res.status(200).json({ success: true, data: policyChange });
+    const fullName = (u: any): string | null => (u ? `${u.firstName} ${u.lastName}` : null);
+    const data = policyChange
+      ? {
+          ...policyChange.toJSON(),
+          proposedByName: fullName((policyChange as any).proposedBy),
+          votes: ((policyChange as any).votes || []).map((v: any) => ({
+            userId: v.userId,
+            userName: fullName(v.user),
+            decision: v.decision,
+            createdAt: v.createdAt,
+          })),
+        }
+      : null;
+
+    res.status(200).json({ success: true, data });
   } catch (error) {
     handleControllerError(res, error, "Get pending shared wallet policy change");
   }
