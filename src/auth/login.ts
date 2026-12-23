@@ -13,6 +13,7 @@ import {
   getAccountForSession,
   revokeDeviceSession,
 } from "../services/authSession.service";
+import { toPublicAccount } from "../utils/publicAccount";
 
 const JWT_SECRET = process.env.JWT_SECRET || "your_jwt_secret";
 
@@ -150,12 +151,7 @@ const login_user = async (req: Request, res: Response): Promise<void> => {
       });
 
     // Remove sensitive data
-    const {
-      password: _,
-      transactionPin: __,
-      pinResetOtp: ___,
-      ...accountWithoutPassword
-    } = accountData;
+    const accountWithoutPassword = toPublicAccount(accountData);
 
     // Extract role information for user accounts
     const roleData =

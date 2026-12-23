@@ -24,6 +24,8 @@ import {
   notifyWalletCreated,
 } from "../utils/notificationHelpers";
 
+import { toPublicAccount } from "../utils/publicAccount";
+
 const JWT_SECRET = process.env.JWT_SECRET || "your_jwt_secret";
 
 // Helper type guard
@@ -432,9 +434,7 @@ const get_all_users = async (req: Request, res: Response): Promise<void> => {
       "findAll",
     );
     const plainUsers = Array.isArray(allUsers)
-      ? allUsers.map((u) =>
-          isSequelizeInstance(u) ? u.get({ plain: true }) : u,
-        )
+      ? allUsers.map(toPublicAccount)
       : [];
     res.status(200).json(plainUsers);
   } catch (error) {
@@ -462,10 +462,7 @@ const get_user_by_id = async (req: Request, res: Response): Promise<void> => {
       return;
     }
 
-    const plainUser = isSequelizeInstance(user)
-      ? user.get({ plain: true })
-      : user;
-    res.status(200).json(plainUser);
+    res.status(200).json(toPublicAccount(user));
   } catch (error) {
     console.log(error);
     res
@@ -485,26 +482,42 @@ const update_user = async (req: Request, res: Response): Promise<void> => {
       return;
     }
 
-    const updateData: Partial<UserModelAttributes> = {
-      ...req.body,
-    };
-
-    if (updateData.password) {
-      const saltRounds = 10;
-      updateData.password = await bcrypt.hash(updateData.password, saltRounds);
+    // Only plain contact details are editable here. Password, PIN, plan, verification and
+    // approval each have their own endpoint with its own checks.
+    const updateData: Partial<UserModelAttributes> = {};
+    for (const field of ["firstName", "lastName", "phone"] as const) {
+      const value = req.body?.[field];
+      if (value === undefined) continue;
+      if (typeof value !== "string" || !value.trim()) {
+        res.status(400).json({ message: `${field} cannot be empty` });
+        return;
+      }
+      updateData[field] = value.trim();
     }
 
-    const updatedUser = await insert_function<UserModelAttributes>(
-      "User",
-      "update",
-      updateData,
-      { where: { id: req.params.id } },
-    );
+    if (Object.keys(updateData).length === 0) {
+      res.status(400).json({
+        message: "Nothing to update. Editable fields: firstName, lastName, phone",
+      });
+      return;
+    }
 
-    const plainUser = isSequelizeInstance(updatedUser)
-      ? updatedUser.get({ plain: true })
-      : updatedUser;
-    res.status(200).json(plainUser);
+    if (updateData.phone) {
+      const phoneOwner = await read_function<UserModelAttributes>("User", "findOne", {
+        where: { phone: updateData.phone },
+      });
+      if (phoneOwner && phoneOwner.id !== user.id) {
+        res.status(400).json({ message: "User with this phone number already exists" });
+        return;
+      }
+    }
+
+    await insert_function<UserModelAttributes>("User", "update", updateData, {
+      where: { id: req.params.id },
+    });
+
+    const updatedUser = await read_function<UserModelAttributes>("User", "findByPk", req.params.id);
+    res.status(200).json(toPublicAccount(updatedUser));
   } catch (error) {
     console.error("Error in update_user:", error);
     res
@@ -605,9 +618,7 @@ const get_approved_users = async (
       { where: { approvalStatus: true } },
     );
     const plainUsers = Array.isArray(approvedUsers)
-      ? approvedUsers.map((u) =>
-          isSequelizeInstance(u) ? u.get({ plain: true }) : u,
-        )
+      ? approvedUsers.map(toPublicAccount)
       : [];
     res.status(200).json(plainUsers);
   } catch (error) {
@@ -628,9 +639,7 @@ const get_unapproved_users = async (
       { where: { approvalStatus: false } },
     );
     const plainUsers = Array.isArray(unapprovedUsers)
-      ? unapprovedUsers.map((u) =>
-          isSequelizeInstance(u) ? u.get({ plain: true }) : u,
-        )
+      ? unapprovedUsers.map(toPublicAccount)
       : [];
     res.status(200).json(plainUsers);
   } catch (error) {
@@ -714,8 +723,7 @@ const get_all_users_admin = async (
 
     const plainUsers = Array.isArray(users)
       ? users.map((u: any) => {
-          const plain = isSequelizeInstance(u) ? u.get({ plain: true }) : u;
-          const { password, transactionPin, otp, pinResetOtp, ...safe } = plain;
+          const safe = toPublicAccount(u);
 
           // Extract role from userRoles
           if (safe.userRoles && safe.userRoles.length > 0) {

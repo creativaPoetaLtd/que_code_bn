@@ -1,3 +1,4 @@
+import { PRIVATE_ACCOUNT_FIELDS, toPublicAccount } from "../utils/publicAccount";
 import { Request, Response, RequestHandler } from "express";
 import { initialWalletBalance } from "../utils/walletBalance";
 import Models from "../database/models";
@@ -37,7 +38,7 @@ export const getAllUsers: RequestHandler = async (
     const { count, rows: users } = await models.User.findAndCountAll({
       where: whereClause,
       attributes: {
-        exclude: ["password", "transactionPin", "otp", "pinResetOtp"],
+        exclude: [...PRIVATE_ACCOUNT_FIELDS],
       },
       include: [
         {
@@ -87,7 +88,7 @@ export const getUserById: RequestHandler = async (
     const models = req.app.get("models") as ReturnType<typeof Models>;
     const user = await models.User.findByPk(id, {
       attributes: {
-        exclude: ["password", "transactionPin", "otp", "pinResetOtp"],
+        exclude: [...PRIVATE_ACCOUNT_FIELDS],
       },
       include: [
         {
@@ -127,7 +128,7 @@ export const getUserById: RequestHandler = async (
 
     res.status(200).json({
       success: true,
-      data: user,
+      data: toPublicAccount(user),
     });
   } catch (error: any) {
     res.status(500).json({
@@ -170,7 +171,7 @@ export const updateUserStatus: RequestHandler = async (
     res.status(200).json({
       success: true,
       message: "User status updated successfully",
-      data: user,
+      data: toPublicAccount(user),
     });
   } catch (error: any) {
     res.status(500).json({
@@ -413,7 +414,7 @@ export const createUser: RequestHandler = async (
     res.status(201).json({
       success: true,
       message: "User created successfully",
-      data: user,
+      data: toPublicAccount(user),
     });
   } catch (error: any) {
     res.status(500).json({
@@ -482,7 +483,7 @@ export const updateUser: RequestHandler = async (
     res.status(200).json({
       success: true,
       message: "User updated successfully",
-      data: user,
+      data: toPublicAccount(user),
     });
   } catch (error: any) {
     res.status(500).json({
@@ -1032,12 +1033,13 @@ export const getTransactionById = async (req: Request, res: Response) => {
               model: models.User,
               as: "user",
               attributes: {
-                exclude: ["password", "transactionPin", "otp", "pinResetOtp"],
+                exclude: [...PRIVATE_ACCOUNT_FIELDS],
               },
             },
             {
               model: models.Organization,
               as: "organization",
+              attributes: { exclude: ["password"] },
             },
           ],
         },
@@ -1049,12 +1051,13 @@ export const getTransactionById = async (req: Request, res: Response) => {
               model: models.User,
               as: "user",
               attributes: {
-                exclude: ["password", "transactionPin", "otp", "pinResetOtp"],
+                exclude: [...PRIVATE_ACCOUNT_FIELDS],
               },
             },
             {
               model: models.Organization,
               as: "organization",
+              attributes: { exclude: ["password"] },
             },
           ],
         },

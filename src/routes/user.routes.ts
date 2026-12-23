@@ -5,6 +5,7 @@ import {
   requireRole,
   requirePermission,
 } from "../middleware/auth.unified.middleware";
+import { requireSelfUser } from "../middleware/ownership.middleware";
 import express, { RequestHandler } from "express";
 
 const userRouter = express.Router();
@@ -65,9 +66,11 @@ userRouter.get(
   authenticate as RequestHandler,
   userController.get_user_by_id,
 );
+// A user edits their own contact details (or an admin does).
 userRouter.put(
   "/:id",
   authenticate as RequestHandler,
+  requireSelfUser("id") as unknown as RequestHandler,
   fileUpload.fields([{ name: "profileImage", maxCount: 1 }]),
   userController.update_user,
 );
